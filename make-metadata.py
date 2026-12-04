@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""
-Build Emby NFO metadata for the Home RenoVision DIY backup.
+"""Build Emby NFO metadata for the Home RenoVision DIY backup.
 
 Reads the .info.json sidecar files yt-dlp writes next to each video and
 generates tvshow.nfo, poster.jpg, fanart.jpg and per-episode .nfo files.
 Descriptions are cleaned of link/promo boilerplate before they go into the
 <plot> fields. Re-running is safe: NFOs are rewritten on every run.
-Works on every channel in channels.list.
 """
 
 import json
 import re
+import subprocess
 import sys
 import urllib.request
 from datetime import datetime
@@ -20,6 +19,11 @@ from xml.sax.saxutils import escape
 from channels import load_channels
 
 ROOT = Path(__file__).resolve().parent
+SERIES_DIR = ROOT / "media" / "Home RenoVision DIY"
+SEASON_DIR = SERIES_DIR / "Season 01"
+CHANNEL_HANDLE = "HomeRenoVisionDIY"
+CHANNEL_TITLE = "Home RenoVision DIY"
+CHANNEL_URL = f"https://www.youtube.com/@{CHANNEL_HANDLE}"
 GENRES = ["DIY", "Home Improvement"]
 
 MEDIA_EXTS = {".mp4", ".mkv", ".webm"}
@@ -51,8 +55,7 @@ PROMO_RE = re.compile(
     r"|comment or question|leave it below|got a comment"
     r"|for important links|help support|thanks for watching"
     r"|answers or advice"
-    r"|want to watch more|most popular|playlist|provided by|\bltd\."
-    r"|watch next|check out|reality renovision|products in this video|jobber",
+    r"|want to watch more|most popular|playlist|provided by|\bltd\.",
     re.IGNORECASE,
 )
 # a line matching one of these ends the description - everything after it is
@@ -83,10 +86,6 @@ def clean_description(text: str | None) -> str:
     cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
     # if the video was effectively all promo, keep the original text
     return cleaned if cleaned else text
-
-
-# -----------------------------------------------------------------------------
-
 
 def http_get(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA})
@@ -227,6 +226,46 @@ def download_image(url: str, dest: Path) -> bool:
         return False
 
 
+def normalize_thumbnail(dest: Path, tmp_dir: Path) -> None:
+    """Convert a downloaded thumbnail to real JPEG in place.
+
+    ffmpeg's image demuxer interprets ?, % and $ in input filenames as
+    glob/sequence patterns, so the file is converted under a plain ASCII
+    temp name (both input and output) and the result is moved into place.
+    """
+    if not dest.exists() or dest.stat().st_size == 0:
+        return
+    with dest.open("rb") as f:
+        head = f.read(3)
+    if head == b"\xff\xd8\xff":  # already jpeg
+        return
+    tmp_in = tmp_dir / "thumb.original.img"
+    tmp_out = tmp_dir / "thumb.converting.jpg"
+    dest.replace(tmp_in)
+    conv = subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-i", str(tmp_in), "-q:v", "2",
+         str(tmp_out)],
+        capture_output=True,
+    )
+    if conv.returncode == 0 and tmp_out.exists():
+        tmp_out.replace(dest)  # converted jpeg takes the original name
+        print(f"  converted thumbnail: {dest.name[-50:]}")
+    else:
+        tmp_in.replace(dest)  # original back where it was
+        print(f"  ! could not convert thumbnail: {dest.name[-50:]}\n    {conv.stderr.decode()[-200:]}")
+
+
+def download_image(url: str, dest: Path) -> bool:
+    if dest.exists() and dest.stat().st_size > 0:
+        return True
+    try:
+        dest.write_bytes(http_get(url))
+        return True
+    except OSError as exc:
+        print(f"  ! could not download {dest.name}: {exc}")
+        return False
+
+
 def metadata_channel(handle: str, title: str) -> None:
     season_dir = ROOT / "media" / title / "Season 01"
     if not season_dir.is_dir():
@@ -276,10 +315,9 @@ def metadata_channel(handle: str, title: str) -> None:
             episode_nfo(info, int(match["season"]), int(match["episode"]), title),
             encoding="utf-8",
         )
-        # youtube thumbnail as a local image file (Emby picks it up next to
-        # the video automatically; organize.py renames it with the rest)
         if info.get("thumbnail"):
             download_image(info["thumbnail"], path.with_suffix(".jpg"))
+            normalize_thumbnail(path.with_suffix(".jpg"), season_dir)
         written += 1
 
     show_nfo = series_dir / "tvshow.nfo"
