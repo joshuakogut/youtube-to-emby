@@ -1,0 +1,9 @@
+# virtual environment
+.venv/
+__pycache__/
+
+# media library (77 GB, lives in /media/emby/youtube via symlink; recreated on install)
+media
+
+# logs
+state/backup.log
