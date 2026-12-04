@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Build Emby NFO metadata for the Home RenoVision DIY backup.
+"""
+Build Emby NFO metadata for the Home RenoVision DIY backup.
 
 Reads the .info.json sidecar files yt-dlp writes next to each video and
 generates tvshow.nfo, poster.jpg, fanart.jpg and per-episode .nfo files.
 Descriptions are cleaned of link/promo boilerplate before they go into the
 <plot> fields. Re-running is safe: NFOs are rewritten on every run.
+Works on every channel in channels.list.
 """
 
 import json
@@ -15,12 +17,9 @@ from datetime import datetime
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from channels import load_channels
+
 ROOT = Path(__file__).resolve().parent
-SERIES_DIR = ROOT / "media" / "Home RenoVision DIY"
-SEASON_DIR = SERIES_DIR / "Season 01"
-CHANNEL_HANDLE = "HomeRenoVisionDIY"
-CHANNEL_TITLE = "Home RenoVision DIY"
-CHANNEL_URL = f"https://www.youtube.com/@{CHANNEL_HANDLE}"
 GENRES = ["DIY", "Home Improvement"]
 
 MEDIA_EXTS = {".mp4", ".mkv", ".webm"}
@@ -59,8 +58,8 @@ PROMO_RE = re.compile(
 # a line matching one of these ends the description - everything after it is
 # credits / legal boilerplate
 TAIL_RE = re.compile(r"produced by|disclaimer|music in this video|royalty free", re.IGNORECASE)
-SYMBOL_RE = re.compile(r"^\s*(?:[►⬇▼👇▶★☆🔨]|\*|-|~|=)+\s*$")
-BULLET_PREFIX = "►⬇▼👇▶★☆🔨"
+SYMBOL_RE = re.compile(r"^\s*(?:[►⬇▼👇▶★☆]|\*|-|~|=)+\s*$")
+BULLET_PREFIX = "►⬇▼👇▶★☆"
 
 
 def clean_description(text: str | None) -> str:
@@ -85,6 +84,10 @@ def clean_description(text: str | None) -> str:
     # if the video was effectively all promo, keep the original text
     return cleaned if cleaned else text
 
+
+# -----------------------------------------------------------------------------
+
+
 def http_get(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA})
     with urllib.request.urlopen(req, timeout=30) as resp:
@@ -106,7 +109,7 @@ def parse_info(path: Path) -> dict:
         return {}
 
 
-def episode_nfo(info: dict, season: int, episode: int) -> str:
+def episode_nfo(info: dict, season: int, episode: int, channel_title: str) -> str:
     title = info.get("title") or "Untitled"
     aired = fmt_date(info.get("upload_date") or "")
     runtime = int(info["duration"] // 60) if info.get("duration") else None
@@ -116,7 +119,7 @@ def episode_nfo(info: dict, season: int, episode: int) -> str:
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
         "<episodedetails>",
         f"  <title>{escape(title)}</title>",
-        f"  <showtitle>{escape(CHANNEL_TITLE)}</showtitle>",
+        f"  <showtitle>{escape(channel_title)}</showtitle>",
         f"  <season>{season}</season>",
         f"  <episode>{episode}</episode>",
     ]
@@ -127,7 +130,7 @@ def episode_nfo(info: dict, season: int, episode: int) -> str:
         lines.append(f"  <runtime>{runtime}</runtime>")
     if plot:
         lines.append(f"  <plot>{escape(plot)}</plot>")
-    lines.append(f"  <studio>{escape(CHANNEL_TITLE)}</studio>")
+    lines.append(f"  <studio>{escape(channel_title)}</studio>")
     for genre in GENRES:
         lines.append(f"  <genre>{escape(genre)}</genre>")
     lines.append(
@@ -142,18 +145,18 @@ def episode_nfo(info: dict, season: int, episode: int) -> str:
     return "\n".join(lines) + "\n"
 
 
-def tvshow_nfo(channel_id: str | None, plot: str | None, premiered: str | None,
-               poster_url: str | None) -> str:
+def tvshow_nfo(channel_title: str, channel_id: str | None, plot: str | None,
+               premiered: str | None, poster_url: str | None) -> str:
     lines = [
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
         "<tvshow>",
-        f"  <title>{escape(CHANNEL_TITLE)}</title>",
+        f"  <title>{escape(channel_title)}</title>",
     ]
     if plot:
         lines.append(f"  <plot>{escape(plot)}</plot>")
     if premiered:
         lines.append(f"  <premiered>{premiered}</premiered>")
-    lines.append(f"  <studio>{escape(CHANNEL_TITLE)}</studio>")
+    lines.append(f"  <studio>{escape(channel_title)}</studio>")
     for genre in GENRES:
         lines.append(f"  <genre>{escape(genre)}</genre>")
     if channel_id:
@@ -178,10 +181,11 @@ def largest_thumbnail(thumbs_json: str) -> str | None:
     return best.get("url")
 
 
-def fetch_channel_art() -> tuple[str | None, str | None, str | None]:
+def fetch_channel_art(channel_handle: str) -> tuple[str | None, str | None, str | None]:
     """Return (poster_url, fanart_url, channel_description) from the channel page."""
+    url = f"https://www.youtube.com/@{channel_handle}"
     try:
-        html = http_get(CHANNEL_URL).decode("utf-8", "ignore")
+        html = http_get(url).decode("utf-8", "ignore")
     except OSError as exc:
         print(f"  ! could not fetch channel page ({exc}); skipping channel art/description")
         return None, None, None
@@ -223,26 +227,28 @@ def download_image(url: str, dest: Path) -> bool:
         return False
 
 
-def main() -> int:
-    if not SEASON_DIR.is_dir():
-        print(f"No season folder yet ({SEASON_DIR}) - run ./backup.sh first.")
-        return 1
+def metadata_channel(handle: str, title: str) -> None:
+    season_dir = ROOT / "media" / title / "Season 01"
+    if not season_dir.is_dir():
+        print(f"{title}: no season folder yet - skipped.")
+        return
 
     videos = sorted(
-        p for p in SEASON_DIR.iterdir()
+        p for p in season_dir.iterdir()
         if p.suffix.lower() in MEDIA_EXTS and FILENAME_RE.match(p.name)
     )
     if not videos:
-        print(f"No video files matching the expected naming pattern in {SEASON_DIR}")
-        return 1
+        print(f"{title}: no video files matching the expected naming pattern - skipped.")
+        return
 
-    print(f"Found {len(videos)} episode file(s).")
+    print(f"{title}: {len(videos)} episode file(s).")
 
-    poster_url, fanart_url, channel_desc = fetch_channel_art()
+    poster_url, fanart_url, channel_desc = fetch_channel_art(handle)
+    series_dir = season_dir.parent
     if poster_url:
-        download_image(poster_url, SERIES_DIR / "poster.jpg")
+        download_image(poster_url, series_dir / "poster.jpg")
     if fanart_url:
-        download_image(fanart_url, SERIES_DIR / "fanart.jpg")
+        download_image(fanart_url, series_dir / "fanart.jpg")
 
     written = no_info = 0
     channel_id = None
@@ -267,26 +273,32 @@ def main() -> int:
 
         nfo_path = path.with_suffix(".nfo")
         nfo_path.write_text(
-            episode_nfo(info, int(match["season"]), int(match["episode"])),
+            episode_nfo(info, int(match["season"]), int(match["episode"]), title),
             encoding="utf-8",
         )
         written += 1
 
-    show_nfo = SERIES_DIR / "tvshow.nfo"
+    show_nfo = series_dir / "tvshow.nfo"
     show_nfo.write_text(
-        tvshow_nfo(channel_id, clean_description(channel_desc), first_aired, poster_url),
+        tvshow_nfo(title, channel_id, clean_description(channel_desc),
+                   first_aired, poster_url),
         encoding="utf-8",
     )
-    print(f"Wrote {show_nfo.relative_to(ROOT)}")
+    print(f"  Wrote {show_nfo.relative_to(ROOT)}")
 
-    poster = SERIES_DIR / "poster.jpg"
-    fanart = SERIES_DIR / "fanart.jpg"
+    poster = series_dir / "poster.jpg"
+    fanart = series_dir / "fanart.jpg"
     for img in (poster, fanart):
         state = "ok" if img.exists() else "not available"
-        print(f"Channel art {img.name}: {state}")
+        print(f"  Channel art {img.name}: {state}")
 
-    print(f"Episode NFOs: {written} written"
+    print(f"  Episode NFOs: {written} written"
           + (f", {no_info} missing info json" if no_info else ""))
+
+
+def main() -> int:
+    for handle, title in load_channels():
+        metadata_channel(handle, title)
     return 0
 
 

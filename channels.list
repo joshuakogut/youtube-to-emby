@@ -1,0 +1,9 @@
+# YouTube channels to back up - one channel per line: HANDLE | Series title
+#
+# HANDLE is the YouTube handle: youtube.com/@HANDLE
+# Series title is used as the folder name and the series name in Emby.
+#
+# Examples:
+#   HomeRenoVisionDIY|Home RenoVision DIY
+#   NewYorkTimesCooking|NYT Cooking
+HomeRenoVisionDIY|Home RenoVision DIY

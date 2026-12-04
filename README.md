@@ -1,28 +1,33 @@
-# YouTube Channel Backup — Home RenoVision DIY
+# youtube-to-emby
 
-Backs up the [Home RenoVision DIY](https://www.youtube.com/@HomeRenoVisionDIY)
-YouTube channel (regular uploads, no Shorts) as an Emby-ready TV series:
-one series, **Season 01**, episodes numbered by upload order (oldest = S01E001).
+Back up YouTube channels as Emby-ready TV series: one series per channel,
+**Season 01**, episodes numbered by upload order (oldest = S01E001), with
+descriptions, captions and channel art baked in as local metadata.
+
+Channels to back up are listed in `channels.list` — the scripts handle the
+rest: resumable downloads, stable episode numbering, and Emby metadata.
 
 ## Layout
 
 ```
+channels.list          <- your channel list: HANDLE | Series title
 backup.sh              <- run this; resumable, safe to re-run any time
 yt-dlp.conf            <- download settings (quality, metadata, subtitles)
 organize.py            <- renumbers episodes into strict upload order
 make-metadata.py       <- builds Emby NFO files + channel art
+channels.py            <- shared channels.list reader (used by the scripts)
 state/
 ├── archive.txt        <- downloaded video IDs (resume/update tracking)
-├── tab.tsv            <- cached channel listing order
+├── tab-<HANDLE>.tsv   <- cached channel listing order (one per channel)
 └── backup.log         <- log of the running/last backup
 media -> /media/emby/youtube   (symlink)
-└── Home RenoVision DIY/       <- point the Emby library at the REAL path
-    ├── tvshow.nfo             <- series metadata (Emby NFO reader)
+└── <Series title>/               <- one folder per channel
+    ├── tvshow.nfo                <- series metadata (Emby NFO reader)
     ├── poster.jpg / fanart.jpg   <- channel art
     └── Season 01/
-        ├── Home RenoVision DIY S01E684 - Title [VIDEOID].mp4
-        ├── Home RenoVision DIY S01E684 - Title [VIDEOID].nfo
-        ├── Home RenoVision DIY S01E684 - Title [VIDEOID].info.json
+        ├── <Series title> S01E001 - Title [VIDEOID].mp4
+        ├── <Series title> S01E001 - Title [VIDEOID].nfo
+        ├── <Series title> S01E001 - Title [VIDEOID].info.json
         └── ... .en.srt (english captions)
 ```
 
@@ -39,7 +44,7 @@ backup scripts working unchanged.
 .venv/bin/python3 make-metadata.py # regenerate NFO metadata only
 ```
 
-Each run does three things:
+Each run does three things for every channel in `channels.list`:
 
 1. **Download** new videos (480p h264/aac mp4, embedded thumbnail, chapters,
    english captions). Already-downloaded videos are skipped via
@@ -54,9 +59,16 @@ Each run does three things:
    affiliate links, membership plugs, credits/disclaimer blocks) before they
    go into the `<plot>` fields — you just see the actual description.
 
-The channel has 684 unique uploads; 682 are downloadable (~100 GB at 480p —
-the videos tab lists a couple of duplicates, and 2 videos are members-only).
-Expect several hours for the first run.
+## Adding a channel
+
+Append a line to `channels.list`:
+
+```
+<YouTubeHandle>|<Series title to show in Emby>
+```
+
+then run `./backup.sh`. The channel gets its own folder, its own episode
+numbering (S01E001 = its oldest upload), and its own series entry in Emby.
 
 ## Emby setup (separate group from Movies / TV)
 
@@ -65,7 +77,8 @@ Expect several hours for the first run.
    own library, independent of your Movies and existing TV libraries.
    (Alternative: *Home Videos* if you prefer a plain video list.)
 3. Folder: `/media/emby/youtube` (the container sees this exact path via its
-   existing `/media/emby` mount)
+   existing `/media/emby` mount). One library covers every channel in the
+   folder; each channel appears as its own series.
 4. In the library options:
    - Enable **NFO** under *Metadata Readers* (Emby gets all titles, plots and
      air dates from the `.nfo` files; it cannot scrape YouTube on its own).
@@ -79,8 +92,9 @@ Expect several hours for the first run.
 Edit `yt-dlp.conf`:
 
 - 720p: change the two `height<=480` filters and `res:480` to `720`
-  (⚠ ~500–700 GB — does **not** fit in the current free space of 253 GB)
 - Remove the subtitle lines if you don't want captions.
+- Rough disk math: ~2.5 MB per minute of video at 480p, ~5 MB/min at 720p —
+  multiply by the total runtime of the channels you back up.
 
 ## Notes
 
