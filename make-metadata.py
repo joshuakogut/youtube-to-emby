@@ -276,6 +276,10 @@ def metadata_channel(handle: str, title: str) -> None:
             episode_nfo(info, int(match["season"]), int(match["episode"]), title),
             encoding="utf-8",
         )
+        # youtube thumbnail as a local image file (Emby picks it up next to
+        # the video automatically; organize.py renames it with the rest)
+        if info.get("thumbnail"):
+            download_image(info["thumbnail"], path.with_suffix(".jpg"))
         written += 1
 
     show_nfo = series_dir / "tvshow.nfo"
