@@ -17,7 +17,16 @@ touch state/archive.txt
 
 if [ ! -x .venv/bin/yt-dlp ]; then
     echo "==> Setting up virtual environment (first run)"
-    python3 -m venv .venv
+    # yt-dlp requires Python >= 3.11; prefer the newest interpreter available
+    PYTHON=python3
+    for candidate in python3.14 python3.13 python3.12 python3.11 python3; do
+        if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'; then
+            PYTHON="$candidate"
+            break
+        fi
+    done
+    echo "    using $PYTHON"
+    "$PYTHON" -m venv .venv
     .venv/bin/pip install --quiet --upgrade "yt-dlp[default]"
 fi
 
