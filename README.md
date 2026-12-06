@@ -10,7 +10,7 @@ rest: resumable downloads, stable episode numbering, and Emby metadata.
 ## Layout
 
 ```
-channels.list          <- your channel list: HANDLE | Series title
+channels.list          <- your channel list: HANDLE | Series title [| Max age in months]
 backup.sh              <- run this; resumable, safe to re-run any time
 yt-dlp.conf            <- download settings (quality, metadata, subtitles)
 organize.py            <- renumbers episodes into strict upload order
@@ -64,8 +64,13 @@ Each run does three things for every channel in `channels.list`:
 Append a line to `channels.list`:
 
 ```
-<YouTubeHandle>|<Series title to show in Emby>
+<YouTubeHandle>|<Series title to show in Emby>[|<Max age in months>]
 ```
+
+The optional third field limits the channel to videos uploaded within the
+last N months — `0` or omitted means no limit, e.g.
+`EngineeringExplained|Engineering Explained|12` backs up only the newest
+12 months of that channel.
 
 then run `./backup.sh`. The channel gets its own folder, its own episode
 numbering (S01E001 = its oldest upload), and its own series entry in Emby.
@@ -100,6 +105,12 @@ Edit `yt-dlp.conf`:
 
 - Episode numbers follow upload order; for strict chronological browsing in
   Emby, sort a season by **Premiere date** (the NFO "aired" dates are exact).
+- Age-limited channels (`|N` in `channels.list`) use yt-dlp's `--dateafter`.
+  Older videos are never downloaded, but yt-dlp still fetches their metadata
+  once per run to learn the upload date — for channels with a long backlog
+  that adds quiet-but-real time to every run. `--break-on-reject` would stop
+  early at the oldest video, but only if the channel has no featured/pinned
+  video at the top of its Videos tab.
 - Deleted/privated videos leave a gap in the numbering; members-only videos
   are skipped (they need account cookies to download).
 - Warnings about a missing JavaScript runtime / "n challenge" are expected:

@@ -171,7 +171,7 @@ def organize_channel(season_dir, channel_url, cache_path):
 
 
 def main():
-    for handle, title in load_channels():
+    for handle, title, _max_age_months in load_channels():
         season_dir = ROOT / "media" / title / "Season 01"
         channel_url = f"https://www.youtube.com/@{handle}/videos"
         cache_path = ROOT / "state" / f"tab-{handle}.tsv"

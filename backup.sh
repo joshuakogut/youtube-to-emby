@@ -7,6 +7,8 @@
 # Downloads each channel's regular uploads (no Shorts) as a dated TV series,
 # renumbers episodes into upload order and generates Emby NFO metadata.
 # Re-running picks up only new videos (tracked in state/archive.txt).
+# A channels.list line can set a max video age in months (see channels.list):
+# that channel only downloads videos newer than the limit.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -23,15 +25,25 @@ echo "==> Downloading new videos (this is resumable; Ctrl+C any time and re-run)
 while IFS= read -r raw; do
     case "$raw" in \#*|"") continue ;; esac
     line="${raw%%$'\r'}"
-    handle="${line%%|*}"
-    handle="${handle// /}"
-    title="${line#*|}"
-    if [ -z "$handle" ] || [ -z "$title" ]; then
+    IFS='|' read -r -a fields <<< "$line"
+    handle="${fields[0]// /}"
+    title="${fields[1]:-}"
+    months="${fields[2]:-0}"
+    months="${months// /}"
+    if [ -z "$handle" ] || [ -z "$title" ] || ! [[ "$months" =~ ^[0-9]+$ ]]; then
         echo "!! malformed channels.list line: $raw"
         continue
     fi
+    age_args=()
+    if [ "$months" -gt 0 ]; then
+        age_args=(--dateafter "now-${months}months")
+    fi
     echo "==> Channel: $title (@$handle)"
+    if [ "$months" -gt 0 ]; then
+        echo "    Age limit: only videos from the last $months months"
+    fi
     .venv/bin/yt-dlp --ignore-config --config-locations yt-dlp.conf "$@" \
+        "${age_args[@]}" \
         "https://www.youtube.com/@${handle}/videos" \
         || echo "!! yt-dlp reported failures for $handle - re-run ./backup.sh later to retry"
 done < channels.list

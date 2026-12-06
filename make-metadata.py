@@ -339,7 +339,7 @@ def metadata_channel(handle: str, title: str) -> None:
 
 
 def main() -> int:
-    for handle, title in load_channels():
+    for handle, title, _max_age_months in load_channels():
         metadata_channel(handle, title)
     return 0
 
