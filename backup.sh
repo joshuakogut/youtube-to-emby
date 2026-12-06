@@ -59,7 +59,13 @@ while IFS= read -r raw; do
     fi
     age_args=()
     if [ "$months" -gt 0 ]; then
-        age_args=(--dateafter "now-${months}months")
+        # --dateafter alone would extract metadata for EVERY un-archived video
+        # in the channel's history on every run - ~1000 requests for a big
+        # channel, which trips and then re-triggers YouTube's session rate
+        # limit (each failed request counts too). The tab is ordered
+        # newest-first, so only the newest entries can be in the window:
+        # cap the sweep at ~1 year of typical upload rates (15/month) + margin.
+        age_args=(--dateafter "now-${months}months" --playlist-items "1:$((months * 15 + 20))")
     fi
     echo "==> Channel: $title (@$handle)"
     if [ "$months" -gt 0 ]; then
@@ -69,8 +75,9 @@ while IFS= read -r raw; do
     while true; do
         had_429=$(grep -cE "HTTP Error 429|rate-limited by YouTube" state/backup.log 2>/dev/null || true)
         rc=0
-        .venv/bin/yt-dlp --ignore-config --config-locations yt-dlp.conf "$@" \
+        .venv/bin/yt-dlp --ignore-config --config-locations yt-dlp.conf \
             "${age_args[@]}" \
+            "$@" \
             "https://www.youtube.com/@${handle}/videos" || rc=$?
         new_429=$(($(grep -cE "HTTP Error 429|rate-limited by YouTube" state/backup.log 2>/dev/null || true) - had_429))
         [ "$rc" -eq 0 ] && break
