@@ -9,8 +9,18 @@
 # Re-running picks up only new videos (tracked in state/archive.txt).
 # A channels.list line can set a max video age in months (see channels.list):
 # that channel only downloads videos newer than the limit.
+# If YouTube rate-limits a channel pass (HTTP 429), the pass waits a while
+# and retries (BACKOFF_SECS below); everything is resumable between attempts.
 set -euo pipefail
 cd "$(dirname "$0")"
+
+# Log of the running/last backup (script output is tee'd here)
+exec > >(tee state/backup.log) 2>&1
+
+# 429 rate-limit handling: minutes to wait before retrying a channel pass
+# that hit HTTP 429, and how many passes to try before moving on
+BACKOFF_MINS=30
+MAX_ATTEMPTS=3
 
 mkdir -p state
 touch state/archive.txt
@@ -27,7 +37,9 @@ if [ ! -x .venv/bin/yt-dlp ]; then
     done
     echo "    using $PYTHON"
     "$PYTHON" -m venv .venv
-    .venv/bin/pip install --quiet --upgrade "yt-dlp[default]"
+    # curl-cffi enables browser impersonation; without it YouTube 429s
+    # subtitle and metadata requests
+    .venv/bin/pip install --quiet --upgrade "yt-dlp[default,curl-cffi]"
 fi
 
 echo "==> Downloading new videos (this is resumable; Ctrl+C any time and re-run)"
@@ -51,10 +63,26 @@ while IFS= read -r raw; do
     if [ "$months" -gt 0 ]; then
         echo "    Age limit: only videos from the last $months months"
     fi
-    .venv/bin/yt-dlp --ignore-config --config-locations yt-dlp.conf "$@" \
-        "${age_args[@]}" \
-        "https://www.youtube.com/@${handle}/videos" \
-        || echo "!! yt-dlp reported failures for $handle - re-run ./backup.sh later to retry"
+    attempt=1
+    while true; do
+        had_429=$(grep -c "HTTP Error 429" state/backup.log 2>/dev/null || true)
+        rc=0
+        .venv/bin/yt-dlp --ignore-config --config-locations yt-dlp.conf "$@" \
+            "${age_args[@]}" \
+            "https://www.youtube.com/@${handle}/videos" || rc=$?
+        new_429=$(($(grep -c "HTTP Error 429" state/backup.log 2>/dev/null || true) - had_429))
+        [ "$rc" -eq 0 ] && break
+        # Retry only when the pass was rate-limited; other failures (e.g.
+        # members-only videos) are permanent and just need a later re-run
+        if [ "$new_429" -gt 0 ] && [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
+            attempt=$((attempt + 1))
+            echo "!! $handle: rate-limited ($new_429 x HTTP 429) - waiting $BACKOFF_MINS minutes, then retrying (attempt $attempt/$MAX_ATTEMPTS)"
+            sleep "$((BACKOFF_MINS * 60))"
+        else
+            echo "!! yt-dlp reported failures for $handle - re-run ./backup.sh later to retry"
+            break
+        fi
+    done
 done < channels.list
 
 echo "==> Renumbering episodes into upload order"
