@@ -58,14 +58,38 @@ while IFS= read -r raw; do
         continue
     fi
     age_args=()
-    if [ "$months" -gt 0 ]; then
-        # --dateafter alone would extract metadata for EVERY un-archived video
-        # in the channel's history on every run - ~1000 requests for a big
-        # channel, which trips and then re-triggers YouTube's session rate
-        # limit (each failed request counts too). The tab is ordered
-        # newest-first, so only the newest entries can be in the window:
-        # cap the sweep at ~1 year of typical upload rates (15/month) + margin.
-        age_args=(--dateafter "now-${months}months" --playlist-items "1:$((months * 15 + 20))")
+    target_args=()
+    tab_cache="state/tab-${handle}.tsv"
+    if [ "$months" -gt 0 ] && [ -s "$tab_cache" ]; then
+        # Feed the newest un-archived video IDs from the cached tab listing
+        # (newest first) to yt-dlp as explicit URLs. --dateafter alone would
+        # extract metadata for EVERY un-archived video via the channel-tab
+        # API, whose pagination YouTube rate-limits hardest (it silently
+        # truncates mid-limit: we saw 1004, 984 and 7-entry listings within
+        # an hour). The player API per video keeps working, so downloading
+        # by ID sidesteps the limit entirely. The tab cache is refreshed by
+        # organize.py after each run; brand-new uploads therefore join the
+        # backup one run late.
+        cap=$((months * 15 + 20))
+        mapfile -t targets < <(
+            cut -f1 "$tab_cache" | head -n "$cap" |
+            grep -vxFf <(awk '$1 == "youtube" {print $2}' state/archive.txt) |
+            sed 's|^|https://www.youtube.com/watch?v=|')
+        if [ "${#targets[@]}" -gt 0 ]; then
+            age_args=(--dateafter "now-${months}months")
+            target_args=("${targets[@]}")
+        fi
+    fi
+    if [ "${#target_args[@]}" -eq 0 ]; then
+        if [ -s "$tab_cache" ] && [ "$months" -gt 0 ]; then
+            echo "    Nothing new within the newest $((months * 15 + 20)) tab entries"
+            continue
+        fi
+        # No tab cache yet (first run): channel URL with a bounded sweep
+        if [ "$months" -gt 0 ]; then
+            age_args=(--dateafter "now-${months}months" --playlist-items "1:$((months * 15 + 20))")
+        fi
+        target_args=("https://www.youtube.com/@${handle}/videos")
     fi
     echo "==> Channel: $title (@$handle)"
     if [ "$months" -gt 0 ]; then
@@ -78,7 +102,7 @@ while IFS= read -r raw; do
         .venv/bin/yt-dlp --ignore-config --config-locations yt-dlp.conf \
             "${age_args[@]}" \
             "$@" \
-            "https://www.youtube.com/@${handle}/videos" || rc=$?
+            "${target_args[@]}" || rc=$?
         new_429=$(($(grep -cE "HTTP Error 429|rate-limited by YouTube" state/backup.log 2>/dev/null || true) - had_429))
         [ "$rc" -eq 0 ] && break
         # Retry only when the pass was rate-limited; other failures (e.g.

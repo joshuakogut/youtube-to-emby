@@ -105,12 +105,13 @@ Edit `yt-dlp.conf`:
 
 - Episode numbers follow upload order; for strict chronological browsing in
   Emby, sort a season by **Premiere date** (the NFO "aired" dates are exact).
-- Age-limited channels (`|N` in `channels.list`) only scan the newest
-  `N×15+20` entries of the Videos tab (tab order is newest-first) — this
-  bounds every run to a small number of requests so YouTube's session rate
-  limit can't be re-triggered by sweeping years of old videos. If a channel
-  uploads more than that within its window, raise the multiplier in
-  `backup.sh`.
+- Age-limited channels (`|N` in `channels.list`) never sweep the channel's
+  tab API: the download pass reads the newest `N×15+20` IDs from the cached
+  tab listing (`state/tab-<HANDLE>.tsv`, refreshed by `organize.py` after
+  each run) and fetches those videos directly — the per-video API is far
+  more rate-limit tolerant than the tab API, whose pagination silently
+  truncates under a session limit. Brand-new uploads join the backup one
+  run late (the cache refreshes at the end of each run).
 - Deleted/privated videos leave a gap in the numbering; members-only videos
   are skipped (they need account cookies to download).
 - If a subtitle download is rate-limited, the video still downloads and is
