@@ -10,16 +10,18 @@
 # A channels.list line can set a max video age in months (see channels.list):
 # that channel only downloads videos newer than the limit.
 # If YouTube rate-limits a channel pass (HTTP 429), the pass waits a while
-# and retries (BACKOFF_SECS below); everything is resumable between attempts.
+# and retries (BACKOFF_MINS below); everything is resumable between attempts.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 # Log of the running/last backup (script output is tee'd here)
 exec > >(tee state/backup.log) 2>&1
 
-# 429 rate-limit handling: minutes to wait before retrying a channel pass
-# that hit HTTP 429, and how many passes to try before moving on
-BACKOFF_MINS=30
+# 429 rate-limit handling: when a channel pass hits rate limits (HTTP 429 or
+# YouTube's session-level "rate-limited by YouTube"), wait this long before
+# retrying the pass. YouTube limits sessions "up to an hour", so the wait
+# covers a full hour; MAX_ATTEMPTS bounds how many passes to try per channel.
+BACKOFF_MINS=75
 MAX_ATTEMPTS=3
 
 mkdir -p state
@@ -65,12 +67,12 @@ while IFS= read -r raw; do
     fi
     attempt=1
     while true; do
-        had_429=$(grep -c "HTTP Error 429" state/backup.log 2>/dev/null || true)
+        had_429=$(grep -cE "HTTP Error 429|rate-limited by YouTube" state/backup.log 2>/dev/null || true)
         rc=0
         .venv/bin/yt-dlp --ignore-config --config-locations yt-dlp.conf "$@" \
             "${age_args[@]}" \
             "https://www.youtube.com/@${handle}/videos" || rc=$?
-        new_429=$(($(grep -c "HTTP Error 429" state/backup.log 2>/dev/null || true) - had_429))
+        new_429=$(($(grep -cE "HTTP Error 429|rate-limited by YouTube" state/backup.log 2>/dev/null || true) - had_429))
         [ "$rc" -eq 0 ] && break
         # Retry only when the pass was rate-limited; other failures (e.g.
         # members-only videos) are permanent and just need a later re-run
