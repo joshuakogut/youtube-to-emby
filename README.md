@@ -113,6 +113,10 @@ Edit `yt-dlp.conf`:
   `backup.sh`.
 - Deleted/privated videos leave a gap in the numbering; members-only videos
   are skipped (they need account cookies to download).
+- If a subtitle download is rate-limited, the video still downloads and is
+  archived, just without its `.srt` — captions for those videos can be
+  recovered by deleting the video's ID line from `state/archive.txt` and
+  re-running `./backup.sh` once the rate limit has cleared.
 - Warnings about a missing JavaScript runtime / "n challenge" are expected:
   they only affect exotic format variants, not the 480p h264 downloads.
 - If downloads fail with a "sign in to confirm you're not a bot" error,
